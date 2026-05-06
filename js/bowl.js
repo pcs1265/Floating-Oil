@@ -9,6 +9,7 @@ class Bowl {
         this.centerY;
         this.texture = texture;
         this.particles = [];
+        this.spatialGrid = new Map();
     }
     
     setup(stageWidth, stageHeight, bowlSize, oilRatio){
@@ -98,30 +99,35 @@ class Bowl {
     simulateFinger(pointer){
         if(pointer.active){
             const particlesLength = this.particles.length;
+            const pointerRadius = pointer.radius;
+            const pointerX = pointer.x;
+            const pointerY = pointer.y;
+            const pointerType = pointer.type;
+
             for(let i = 0; i < particlesLength ; i++){
                 const item = this.particles[i];
-                const dx = pointer.x - item.x;
-                const dy = pointer.y - item.y;
-                const dist = Math.sqrt(dx * dx + dy * dy);
-                const minDist = item.radius + pointer.radius;
+                if(item.type != pointerType){
+                    continue;
+                }
+
+                const dx = pointerX - item.x;
+                const dy = pointerY - item.y;
+                const minDist = item.radius + pointerRadius;
+                const distSq = dx * dx + dy * dy;
                 
-                if(item.type == pointer.type && pointer.type == 0){
-                    if(dist < minDist){
-                        const angle = Math.atan2(dy, dx);
-                        const tx = item.x + Math.cos(angle) * dist * 1.3;
-                        const ty = item.y + Math.sin(angle) * dist * 1.3;
-                        const ax = tx - pointer.x;
-                        const ay = ty - pointer.y;
+                if(pointerType == 0){
+                    if(distSq < minDist * minDist){
+                        const ax = dx * 0.3;
+                        const ay = dy * 0.3;
                         item.vx += ax / 2;
                         item.vy += ay / 2;
                     }
-                }else if(item.type == pointer.type && pointer.type == 1){
-                    if(dist < minDist * 2){
-                        const angle = Math.atan2(dy, dx);
-                        const tx = item.x + Math.cos(angle) * dist * 1.2;
-                        const ty = item.y + Math.sin(angle) * dist * 1.2;
-                        const ax = tx - pointer.x;
-                        const ay = ty - pointer.y;
+                }else if(pointerType == 1){
+                    const waterMinDist = minDist * 2;
+
+                    if(distSq < waterMinDist * waterMinDist){
+                        const ax = dx * 0.2;
+                        const ay = dy * 0.2;
                         item.vx += ax / 5;
                         item.vy += ay / 5;
                     }
@@ -135,42 +141,65 @@ class Bowl {
         const particleRadius = this.particles[0].radius;
         const minDist_strong = 4 * particleRadius;
         const minDist_normal = 2 * particleRadius;
+        const minDistStrongSq = minDist_strong * minDist_strong;
+        const minDistNormalSq = minDist_normal * minDist_normal;
+        const grid = this.spatialGrid;
+        const cellSize = minDist_strong;
     
+        grid.clear();
+
         for(let i = 0; i < particlesLength; i++){
             const item = this.particles[i];
-            
-            for(let j = i+1; j < particlesLength; j++){
-                const item2 = this.particles[j];
-                const dx_between_dots = item.x - item2.x;
-                const dy_between_dots = item.y - item2.y;
-                const dist_between_dots = Math.sqrt(dx_between_dots * dx_between_dots + dy_between_dots * dy_between_dots);
-                
-                if(item.type != item2.type){
-                    if(dist_between_dots < minDist_strong){
-                        const angle = Math.atan2(dy_between_dots, dx_between_dots);
-                        const tx = item2.x + Math.cos(angle) * minDist_strong;
-                        const ty = item2.y + Math.sin(angle) * minDist_strong;
-                        const ax = (tx - item.x) / 5;
-                        const ay = (ty - item.y) / 5;
-                        item.vx += ax;
-                        item.vy += ay;
-                        item2.vx -= ax;
-                        item2.vy -= ay;
+            const cellX = Math.floor(item.x / cellSize);
+            const cellY = Math.floor(item.y / cellSize);
+            const key = cellX + ',' + cellY;
+            let cell = grid.get(key);
+
+            if(cell == null){
+                cell = [];
+                grid.set(key, cell);
+            }
+
+            cell.push(i);
+        }
+
+        for(let i = 0; i < particlesLength; i++){
+            const item = this.particles[i];
+            const cellX = Math.floor(item.x / cellSize);
+            const cellY = Math.floor(item.y / cellSize);
+
+            for(let y = cellY - 1; y <= cellY + 1; y++){
+                for(let x = cellX - 1; x <= cellX + 1; x++){
+                    const cell = grid.get(x + ',' + y);
+                    if(cell == null){
+                        continue;
                     }
-                }else{
-                    if(dist_between_dots < minDist_normal){
-                        const angle = Math.atan2(dy_between_dots, dx_between_dots);
-                        const tx = item2.x + Math.cos(angle) * minDist_normal;
-                        const ty = item2.y + Math.sin(angle) * minDist_normal;
-                        const ax = (tx - item.x) / 5;
-                        const ay = (ty - item.y) / 5;
-                        item.vx += ax;
-                        item.vy += ay;
-                        item2.vx -= ax;
-                        item2.vy -= ay;
+
+                    for(let cellIndex = 0; cellIndex < cell.length; cellIndex++){
+                        const j = cell[cellIndex];
+                        if(j <= i){
+                            continue;
+                        }
+
+                        const item2 = this.particles[j];
+                        const dx_between_dots = item.x - item2.x;
+                        const dy_between_dots = item.y - item2.y;
+                        const distSq = dx_between_dots * dx_between_dots + dy_between_dots * dy_between_dots;
+                        const sameType = item.type == item2.type;
+                        const minDist = sameType ? minDist_normal : minDist_strong;
+                        const minDistSq = sameType ? minDistNormalSq : minDistStrongSq;
+
+                        if(distSq > 0 && distSq < minDistSq){
+                            const force = (minDist / Math.sqrt(distSq) - 1) / 5;
+                            const ax = dx_between_dots * force;
+                            const ay = dy_between_dots * force;
+                            item.vx += ax;
+                            item.vy += ay;
+                            item2.vx -= ax;
+                            item2.vy -= ay;
+                        }
                     }
                 }
-                
             }
         }
     }
@@ -182,15 +211,13 @@ class Bowl {
             const item = this.particles[i];
             const dx = this.centerX - item.x;
             const dy = this.centerY - item.y;
-            const dist = Math.sqrt(dx * dx + dy * dy);
             const maxDist = this.radius;
+            const distSq = dx * dx + dy * dy;
     
-            if(dist > maxDist){
-                const angle = Math.atan2(dy, dx);
-                const tx = item.x + Math.cos(angle) * maxDist;
-                const ty = item.y + Math.sin(angle) * maxDist;
-                const ax = tx - this.centerX;
-                const ay = ty - this.centerY;
+            if(distSq > maxDist * maxDist){
+                const force = maxDist / Math.sqrt(distSq) - 1;
+                const ax = dx * force;
+                const ay = dy * force;
                 item.vx -= ax;
                 item.vy -= ay;
             }
